@@ -16,6 +16,14 @@ if [[ -f "$PID_FILE" ]]; then
     rm -f "$PID_FILE"
 fi
 
+# Also clear anything still holding :8000 (e.g. stale pid file)
+PORT_PIDS=$(lsof -ti:8000 2>/dev/null || true)
+if [[ -n "$PORT_PIDS" ]]; then
+    echo "clearing port 8000 (pids $PORT_PIDS)"
+    kill $PORT_PIDS 2>/dev/null || true
+    sleep 0.3
+fi
+
 cd "$ROOT/backend"
 go run main.go &>"$LOG_FILE" &
 echo $! > "$PID_FILE"

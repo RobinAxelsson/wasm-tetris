@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PID_FILE="$ROOT/.browser.pid"
+PID_FILE="$ROOT/tmp/browser.pid"
 URL="${1:-http://localhost:8000}"
 CDP_PORT="${CDP_PORT:-9222}"
 
@@ -20,11 +20,14 @@ if [[ -z "$CHROMIUM" ]]; then
     echo "error: chromium not found in PATH" >&2; exit 1
 fi
 
+mkdir -p "$ROOT/tmp"
+LOG_FILE="$ROOT/tmp/browser.log"
+
 "$CHROMIUM" \
     --no-sandbox \
     --remote-debugging-port="$CDP_PORT" \
     --window-size=640,1360 \
-    "$URL" &>/dev/null &
+    "$URL" &>"$LOG_FILE" &
 
 echo $! > "$PID_FILE"
-echo "browser started (pid $!, CDP port $CDP_PORT)"
+echo "browser started (pid $!, CDP port $CDP_PORT, log: tmp/browser.log)"

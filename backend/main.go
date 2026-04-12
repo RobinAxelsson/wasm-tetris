@@ -395,6 +395,25 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	clients := len(s.clients)
+	gameOver := s.gs.gameOver
+	score := s.gs.score
+	lines := s.gs.lines
+	level := s.gs.level
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"ok":        true,
+		"clients":   clients,
+		"game_over": gameOver,
+		"score":     score,
+		"lines":     lines,
+		"level":     level,
+	})
+}
+
 func main() {
 	s := &server{clients: make(map[chan renderState]struct{})}
 	s.gs.init()
@@ -403,6 +422,7 @@ func main() {
 
 	http.HandleFunc("/events", s.handleSSE)
 	http.HandleFunc("/input", s.handleInput)
+	http.HandleFunc("/health", s.handleHealth)
 	http.Handle("/", http.FileServer(http.Dir("../web")))
 
 	log.Println("listening on :8000")
