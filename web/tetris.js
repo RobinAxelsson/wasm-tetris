@@ -5,21 +5,14 @@ const SIDEBAR_W = 120;
 const SCREEN_W  = BOARD_W * CELL_PX + SIDEBAR_W;
 const SCREEN_H  = BOARD_H * CELL_PX;
 
-const BTN_LEFT    = 1 << 0;
-const BTN_RIGHT   = 1 << 1;
-const BTN_DOWN    = 1 << 2;
-const BTN_ROTATE  = 1 << 3;
-const BTN_DROP    = 1 << 4;
-const BTN_RESTART = 1 << 5;
-
 const KEYMAP = {
-    'ArrowLeft':  BTN_LEFT,
-    'ArrowRight': BTN_RIGHT,
-    'ArrowDown':  BTN_DOWN,
-    'ArrowUp':    BTN_ROTATE,
-    'KeyZ':       BTN_ROTATE,
-    'Space':      BTN_DROP,
-    'KeyR':       BTN_RESTART,
+    'ArrowLeft':  1 << 0,
+    'ArrowRight': 1 << 1,
+    'ArrowDown':  1 << 2,
+    'ArrowUp':    1 << 3,
+    'KeyZ':       1 << 3,
+    'Space':      1 << 4,
+    'KeyR':       1 << 5,
 };
 
 async function main() {
@@ -34,32 +27,53 @@ async function main() {
 
     exports.init();
 
-    let input_state = 0;
+    // ---- input: send individual bit press/release to backend ----
+    // Using bit events instead of full bitmask so multiple browser tabs
+    // can each send input without overwriting each other.
     document.addEventListener('keydown', e => {
         const bit = KEYMAP[e.code];
-        if (bit) { input_state |= bit; e.preventDefault(); }
+        if (!bit) return;
+        e.preventDefault();
+        fetch('/input', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ event: 'down', bit }),
+        });
     });
     document.addEventListener('keyup', e => {
         const bit = KEYMAP[e.code];
-        if (bit) { input_state &= ~bit; }
+        if (!bit) return;
+        fetch('/input', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ event: 'up', bit }),
+        });
     });
 
-    let prev_ts = 0;
-    function frame(ts) {
-        const dt = prev_ts === 0 ? 0 : (ts - prev_ts) / 1000;
-        prev_ts = ts;
+    // ---- SSE: receive state from backend, render via WASM ----
+    const es = new EventSource('/events');
+    es.onmessage = e => {
+        const s = JSON.parse(e.data);
 
-        exports.set_input(input_state);
-        exports.update(dt);
+        // write board bytes into WASM memory
+        const boardPtr = exports.get_board_ptr();
+        const board = new Uint8Array(memory.buffer, boardPtr, BOARD_H * BOARD_W);
+        board.set(s.board.flat());
 
+        // set scalar render fields
+        exports.set_piece_state(
+            s.piece_type, s.piece_x, s.piece_y, s.piece_rot,
+            s.next_piece, s.score, s.lines, s.level,
+            s.game_over ? 1 : 0,
+        );
+
+        // render and blit to canvas
+        exports.render_frame();
         const ptr    = exports.get_framebuffer();
         const pixels = new Uint8ClampedArray(memory.buffer, ptr, SCREEN_W * SCREEN_H * 4);
-        const img    = new ImageData(pixels, SCREEN_W, SCREEN_H);
-        ctx.putImageData(img, 0, 0);
-
-        requestAnimationFrame(frame);
-    }
-    requestAnimationFrame(frame);
+        ctx.putImageData(new ImageData(pixels, SCREEN_W, SCREEN_H), 0, 0);
+    };
+    es.onerror = () => console.error('SSE connection lost, will retry');
 }
 
 main().catch(console.error);

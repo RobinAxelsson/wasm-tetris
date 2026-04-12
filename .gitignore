@@ -1,2 +1,4 @@
 tmp/
 .browser.pid
+web/tetris.wasm
+backend/tetris-backend

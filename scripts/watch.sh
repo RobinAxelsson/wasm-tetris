@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 rebuild() {
     echo "==> building..."
-    if bash "$ROOT/build.sh"; then
+    if bash "$ROOT/scripts/build.sh"; then
         bash "$ROOT/scripts/reload.sh"
     else
         echo "build failed"

@@ -258,6 +258,30 @@ void init(void) {
     spawn_piece();
 }
 
+__attribute__((export_name("get_board_ptr")))
+u8 *get_board_ptr(void) {
+    return &g.board[0][0];
+}
+
+__attribute__((export_name("set_piece_state")))
+void set_piece_state(i32 type, i32 x, i32 y, i32 rot,
+                     i32 next, i32 score, i32 lines, i32 level, i32 game_over) {
+    g.piece_type = type;
+    g.piece_x    = x;
+    g.piece_y    = y;
+    g.piece_rot  = rot;
+    g.next_piece = next;
+    g.score      = score;
+    g.lines      = lines;
+    g.level      = level;
+    g.game_over  = game_over;
+}
+
+__attribute__((export_name("render_frame")))
+void render_frame(void) {
+    render();
+}
+
 __attribute__((export_name("update")))
 void update(f32 dt) {
     if (g.game_over) {
