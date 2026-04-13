@@ -17,6 +17,7 @@ const KEYMAP = {
 };
 
 async function main() {
+    const sid = crypto.randomUUID();
     const canvas = document.getElementById('c');
     canvas.width  = SCREEN_W;
     canvas.height = SCREEN_H;
@@ -41,7 +42,7 @@ async function main() {
                 }
             }, 2000);
         }
-        fetch('/input', {
+        fetch('/input?s=' + sid, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ event, bit }),
@@ -64,7 +65,7 @@ async function main() {
     let lastMessageAt = null;
     let inputPendingSince = null;
 
-    const es = new EventSource('/events');
+    const es = new EventSource('/events?s=' + sid);
 
     // If onopen fires but no message arrives within 3s, SSE is likely being
     // silently filtered (e.g. Brave Shields stripping the event-stream body).

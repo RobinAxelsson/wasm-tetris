@@ -168,9 +168,6 @@ var pieceNames = [7]string{"I", "O", "T", "S", "Z", "J", "L"}
 func (g *gameState) tick(dt float64) bool {
 	pressed := g.input & ^g.inputPrev
 
-	// Restart works at any time. Save current input before init() zeros
-	// everything so we can restore inputPrev and prevent re-triggering on
-	// a still-held key.
 	if pressed&btnRestart != 0 {
 		currentInput := g.input
 		log.Printf("restart | score=%d lines=%d level=%d", g.score, g.lines, g.level)
@@ -268,51 +265,57 @@ type renderState struct {
 	GameOver  bool                 `json:"game_over"`
 }
 
+func snapshot(g *gameState) renderState {
+	return renderState{
+		Board:     g.board,
+		PieceType: g.pieceType,
+		PieceX:    g.pieceX,
+		PieceY:    g.pieceY,
+		PieceRot:  g.pieceRot,
+		NextPiece: g.nextPiece,
+		Score:     g.score,
+		Lines:     g.lines,
+		Level:     g.level,
+		GameOver:  g.gameOver,
+	}
+}
+
 // ---- server ----
 
+type clientState struct {
+	gs gameState
+	ch chan renderState
+}
+
 type server struct {
-	mu      sync.Mutex
-	gs      gameState
-	clients map[chan renderState]struct{}
-}
-
-func (s *server) snapshot() renderState {
-	return renderState{
-		Board:     s.gs.board,
-		PieceType: s.gs.pieceType,
-		PieceX:    s.gs.pieceX,
-		PieceY:    s.gs.pieceY,
-		PieceRot:  s.gs.pieceRot,
-		NextPiece: s.gs.nextPiece,
-		Score:     s.gs.score,
-		Lines:     s.gs.lines,
-		Level:     s.gs.level,
-		GameOver:  s.gs.gameOver,
-	}
-}
-
-func (s *server) broadcast(rs renderState) {
-	for ch := range s.clients {
-		select {
-		case ch <- rs:
-		default: // drop if client is slow
-		}
-	}
+	mu       sync.Mutex
+	sessions map[string]*clientState
 }
 
 func (s *server) tickLoop() {
 	ticker := time.NewTicker(time.Second / 60)
 	defer ticker.Stop()
+
+	type update struct {
+		ch chan renderState
+		rs renderState
+	}
+
 	for range ticker.C {
 		s.mu.Lock()
-		changed := s.gs.tick(1.0 / 60)
-		var rs renderState
-		if changed {
-			rs = s.snapshot()
+		var updates []update
+		for _, cs := range s.sessions {
+			if changed := cs.gs.tick(1.0 / 60); changed {
+				updates = append(updates, update{cs.ch, snapshot(&cs.gs)})
+			}
 		}
 		s.mu.Unlock()
-		if changed {
-			s.broadcast(rs)
+
+		for _, u := range updates {
+			select {
+			case u.ch <- u.rs:
+			default: // drop if client is slow
+			}
 		}
 	}
 }
@@ -323,35 +326,44 @@ func (s *server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+
+	sid := r.URL.Query().Get("s")
+	if sid == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
-	ch := make(chan renderState, 8)
+	cs := &clientState{ch: make(chan renderState, 8)}
+	cs.gs.init()
+
 	s.mu.Lock()
-	s.clients[ch] = struct{}{}
-	initial := s.snapshot()
+	s.sessions[sid] = cs
+	initial := snapshot(&cs.gs)
+	total := len(s.sessions)
 	s.mu.Unlock()
 
-	log.Printf("client connected | addr=%s total=%d", r.RemoteAddr, len(s.clients))
+	log.Printf("client connected | sid=%s addr=%s total=%d", sid, r.RemoteAddr, total)
 
-	// Send current state immediately so reload resumes without a tick wait
 	data, _ := json.Marshal(initial)
 	fmt.Fprintf(w, "data: %s\n\n", data)
 	flusher.Flush()
 
 	defer func() {
 		s.mu.Lock()
-		delete(s.clients, ch)
-		remaining := len(s.clients)
+		delete(s.sessions, sid)
+		remaining := len(s.sessions)
 		s.mu.Unlock()
-		close(ch)
-		log.Printf("client disconnected | addr=%s remaining=%d", r.RemoteAddr, remaining)
+		close(cs.ch)
+		log.Printf("client disconnected | sid=%s remaining=%d", sid, remaining)
 	}()
 
 	for {
 		select {
-		case rs, ok := <-ch:
+		case rs, ok := <-cs.ch:
 			if !ok {
 				return
 			}
@@ -369,54 +381,55 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
+	sid := r.URL.Query().Get("s")
+	if sid == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	// Each browser sends individual bit press/release events rather than the
-	// full bitmask, so multiple browsers can't overwrite each other's buttons.
 	var payload struct {
-		Event string `json:"event"` // "down" or "up"
+		Event string `json:"event"`
 		Bit   uint32 `json:"bit"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
+
 	s.mu.Lock()
-	if payload.Event == "down" {
-		s.gs.input |= payload.Bit
-		log.Printf("input down | bit=%d", payload.Bit)
-	} else {
-		s.gs.input &^= payload.Bit
+	cs := s.sessions[sid]
+	if cs != nil {
+		if payload.Event == "down" {
+			cs.gs.input |= payload.Bit
+			log.Printf("input down | sid=%s bit=%d", sid, payload.Bit)
+		} else {
+			cs.gs.input &^= payload.Bit
+		}
 	}
 	s.mu.Unlock()
+
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	clients := len(s.clients)
-	gameOver := s.gs.gameOver
-	score := s.gs.score
-	lines := s.gs.lines
-	level := s.gs.level
+	clients := len(s.sessions)
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"ok":        true,
-		"clients":   clients,
-		"game_over": gameOver,
-		"score":     score,
-		"lines":     lines,
-		"level":     level,
+		"ok":      true,
+		"clients": clients,
 	})
 }
 
 func main() {
-	s := &server{clients: make(map[chan renderState]struct{})}
-	s.gs.init()
+	s := &server{sessions: make(map[string]*clientState)}
 
 	go s.tickLoop()
 
