@@ -17,10 +17,6 @@ const KEYMAP = {
 };
 
 async function main() {
-    // crypto.randomUUID() would be simpler but only exists in secure contexts,
-    // so it threw when the page was served over anything but localhost.
-    // getRandomValues() has no such restriction.
-    const sid = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
     const canvas = document.getElementById('c');
     canvas.width  = SCREEN_W;
     canvas.height = SCREEN_H;
@@ -45,7 +41,7 @@ async function main() {
                 }
             }, 2000);
         }
-        fetch('/input?s=' + sid, {
+        fetch('/input', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ event, bit }),
@@ -68,7 +64,7 @@ async function main() {
     let lastMessageAt = null;
     let inputPendingSince = null;
 
-    const es = new EventSource('/events?s=' + sid);
+    const es = new EventSource('/events');
 
     // If onopen fires but no message arrives within 3s, SSE is likely being
     // silently filtered (e.g. Brave Shields stripping the event-stream body).
