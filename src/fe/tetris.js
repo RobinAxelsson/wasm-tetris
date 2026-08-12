@@ -17,7 +17,10 @@ const KEYMAP = {
 };
 
 async function main() {
-    const sid = crypto.randomUUID();
+    // crypto.randomUUID() would be simpler but only exists in secure contexts,
+    // so it threw when the page was served over anything but localhost.
+    // getRandomValues() has no such restriction.
+    const sid = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
     const canvas = document.getElementById('c');
     canvas.width  = SCREEN_W;
     canvas.height = SCREEN_H;
