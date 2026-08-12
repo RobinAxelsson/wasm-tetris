@@ -1,33 +1,12 @@
 #!/usr/bin/env bash
+# Starts headless Chromium via tools/browser and points it at the game.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PID_FILE="$ROOT/tmp/browser.pid"
-URL="${1:-http://localhost:8000}"
-CDP_PORT="${CDP_PORT:-9222}"
+source "$(dirname "$0")/env.sh"
+URL="${1:-$BASE_URL}"
 
-if [[ -f "$PID_FILE" ]]; then
-    OLD_PID=$(cat "$PID_FILE")
-    if kill -0 "$OLD_PID" 2>/dev/null; then
-        echo "stopping existing browser (pid $OLD_PID)"
-        kill "$OLD_PID"
-    fi
-    rm -f "$PID_FILE"
-fi
-
-CHROMIUM=$(command -v chromium-browser || command -v chromium || command -v google-chrome || true)
-if [[ -z "$CHROMIUM" ]]; then
-    echo "error: chromium not found in PATH" >&2; exit 1
-fi
-
-mkdir -p "$ROOT/tmp"
-LOG_FILE="$ROOT/tmp/browser.log"
-
-"$CHROMIUM" \
-    --no-sandbox \
-    --remote-debugging-port="$CDP_PORT" \
-    --window-size=640,1360 \
-    "$URL" &>"$LOG_FILE" &
-
-echo $! > "$PID_FILE"
-echo "browser started (pid $!, CDP port $CDP_PORT, log: tmp/browser.log)"
+bash "$ROOT/scripts/browser.sh" start
+# The board is tall — the default headless viewport clips it out of screenshots.
+bash "$ROOT/scripts/browser.sh" viewport 640 1360
+bash "$ROOT/scripts/browser.sh" navigate "$URL"
+echo "browser ready at $URL (CDP port $CDP_PORT, headless, 640x1360)"

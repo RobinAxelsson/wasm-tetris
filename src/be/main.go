@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -429,6 +430,10 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	dir := flag.String("dir", "dist", "directory of static files to serve")
+	addr := flag.String("addr", ":8000", "listen address")
+	flag.Parse()
+
 	s := &server{sessions: make(map[string]*clientState)}
 
 	go s.tickLoop()
@@ -436,8 +441,8 @@ func main() {
 	http.HandleFunc("/events", s.handleSSE)
 	http.HandleFunc("/input", s.handleInput)
 	http.HandleFunc("/health", s.handleHealth)
-	http.Handle("/", http.FileServer(http.Dir("../web")))
+	http.Handle("/", http.FileServer(http.Dir(*dir)))
 
-	log.Println("listening on :8000")
-	log.Fatal(http.ListenAndServe(":8000", nil))
+	log.Printf("listening on %s, serving %s", *addr, *dir)
+	log.Fatal(http.ListenAndServe(*addr, nil))
 }

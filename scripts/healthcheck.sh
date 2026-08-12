@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$(dirname "$0")/env.sh"
 
 PASS=0; FAIL=0
 
@@ -11,7 +11,7 @@ head() { printf "\n\033[1m%s\033[0m\n" "$*"; }
 # ---- assets ----
 head "Assets"
 
-for f in web/tetris.wasm web/tetris.js web/index.html; do
+for f in dist/tetris.wasm dist/tetris.js dist/index.html bin/tetris-backend; do
     path="$ROOT/$f"
     if [[ -s "$path" ]]; then
         ok "$f  ($(wc -c < "$path") bytes)"
@@ -34,18 +34,16 @@ else
     fail "process not running"
 fi
 
-if curl -sf --max-time 2 http://localhost:8000/ > /dev/null 2>&1; then
+if curl -sf --max-time 2 "$BASE_URL/" > /dev/null 2>&1; then
     ok "HTTP GET /  → 200"
 else
     fail "HTTP GET /  no response"
 fi
 
-HEALTH=$(curl -sf --max-time 2 http://localhost:8000/health 2>/dev/null || true)
+HEALTH=$(curl -sf --max-time 2 "$BASE_URL/health" 2>/dev/null || true)
 if [[ -n "$HEALTH" ]]; then
-    clients=$(echo "$HEALTH" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['clients'])" 2>/dev/null || echo "?")
-    score=$(echo "$HEALTH"   | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['score'])"   2>/dev/null || echo "?")
-    level=$(echo "$HEALTH"   | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['level'])"   2>/dev/null || echo "?")
-    ok "GET /health  clients=$clients  score=$score  level=$level"
+    clients=$(echo "$HEALTH" | jq -r '.clients // "?"')
+    ok "GET /health  clients=$clients"
 else
     fail "GET /health  no response"
 fi
@@ -64,32 +62,28 @@ fi
 # ---- browser ----
 head "Browser"
 
-PID_FILE="$ROOT/tmp/browser.pid"
-LOG_FILE="$ROOT/tmp/browser.log"
-
-if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-    PID=$(cat "$PID_FILE")
-    ELAPSED=$(ps -o etime= -p "$PID" 2>/dev/null | tr -d ' ' || echo "?")
-    ok "process  pid=$PID  up=$ELAPSED"
+STATUS=$(bash "$ROOT/scripts/browser.sh" status 2>/dev/null || true)
+if [[ "$STATUS" == *"running"* ]]; then
+    ok "${STATUS%%$'\n'*}"   # note: `head` is a section-header function here
 else
-    fail "process not running"
+    fail "not running  (start with: scripts/start_browser.sh)"
 fi
 
-CDP=$(curl -sf --max-time 2 http://localhost:9222/json 2>/dev/null || true)
-if [[ -n "$CDP" ]]; then
-    TAB_URL=$(echo "$CDP" | python3 -c "import sys,json; p=json.load(sys.stdin); print(p[0]['url'] if p else 'no tabs')" 2>/dev/null || echo "?")
-    if [[ "$TAB_URL" == "http://localhost:8000/"* ]]; then
-        ok "CDP port 9222  tab=$TAB_URL"
-    else
-        fail "CDP port 9222  unexpected tab: $TAB_URL"
-    fi
+# Ask the page itself, not GET /json — chromium's target list keeps reporting
+# the pre-navigation URL (chrome://newtab/) for a tab navigated over CDP.
+TAB_URL=$(bash "$ROOT/scripts/browser.sh" eval 'location.href' 2>/dev/null | tr -d '"' || true)
+if [[ -z "$TAB_URL" ]]; then
+    fail "CDP port $CDP_PORT  no response from page"
+elif [[ "$TAB_URL" == "$BASE_URL"* ]]; then
+    ok "CDP port $CDP_PORT  tab=$TAB_URL"
 else
-    fail "CDP port 9222  not responding"
+    fail "CDP port $CDP_PORT  unexpected tab: $TAB_URL"
 fi
 
-if [[ -f "$LOG_FILE" ]]; then
+CHROMIUM_LOG="$ROOT/tmp/browser/chromium.log"
+if [[ -f "$CHROMIUM_LOG" ]]; then
     # Filter known harmless Chromium noise
-    ERRORS=$(grep -iE "error|crash|segfault" "$LOG_FILE" 2>/dev/null \
+    ERRORS=$(grep -iE "error|crash|segfault" "$CHROMIUM_LOG" 2>/dev/null \
         | grep -vE "dbus|ibus|GCM|DEPRECATED_ENDPOINT|UPower|google_apis|gcm/engine" \
         | tail -3 || true)
     if [[ -n "$ERRORS" ]]; then
